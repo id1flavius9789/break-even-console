@@ -1,4 +1,4 @@
 const APP_CONFIG = {
-  SUPABASE_URL: "https://xxxxxxxx.supabase.co",
-  SUPABASE_KEY: "eyJhbGciOi....your-anon-key"
+  SUPABASE_URL: "https://omsdbyvjegxmsqjvbszp.supabase.co/rest/v1/",
+  SUPABASE_KEY: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9tc2RieXZqZWd4bXNxanZic3pwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODkxMDE1MzcsImV4cCI6MjEwNDY3NzUzN30.T1SVoENktVsBdhEWBmGqxYCSXnLqcdCqPwULQoyMe2c"
 };
