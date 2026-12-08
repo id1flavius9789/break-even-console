@@ -7,7 +7,7 @@ main{max-width:1000px;margin:0 auto;padding:22px clamp(14px,2vw,30px) 70px}
 h1{font-size:22px;margin:0 0 4px}h2{font-size:15px;margin:26px 0 8px;border-bottom:1px solid rgba(20,23,26,.15);padding-bottom:6px}
 .sub{color:#4d5158;margin:0 0 18px;font-size:12.5px}
 button{font:inherit;font-weight:600;border:1px solid rgba(20,23,26,.2);background:#fff;border-radius:8px;padding:8px 14px;cursor:pointer}
-button:hover{background:#eef0ea}
+button:hover{background:#eef0ea}button:disabled{opacity:.5;cursor:not-allowed}
 table{width:100%;border-collapse:collapse;font-size:12.5px;background:#fff;border:1px solid rgba(20,23,26,.12);border-radius:8px;overflow:hidden}
 th,td{padding:7px 9px;text-align:left;border-bottom:1px solid rgba(20,23,26,.07);vertical-align:top}
 th{font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:#4d5158;background:#eef0ea}
@@ -16,6 +16,7 @@ td.n{font-family:ui-monospace,Consolas,monospace;white-space:nowrap}
 .box{background:#fff;border:1px solid rgba(20,23,26,.12);border-radius:8px;padding:12px 14px;font-size:12.5px;margin:10px 0}
 .box.bad{border-color:#b3261e;background:#fdeceb}.box.good{border-color:#0a7a3d;background:#e8f6ee}
 code{font-family:ui-monospace,Consolas,monospace;background:#e6e8e0;padding:1px 5px;border-radius:4px}
+pre{background:#14171a;color:#e8eef5;padding:10px 12px;border-radius:8px;overflow:auto;font-size:11.5px}
 ol{padding-left:20px;margin:8px 0}li{margin:4px 0}
 #post{font-family:ui-monospace,Consolas,monospace;background:#14171a;color:#f2f4f2;padding:10px 12px;border-radius:8px;display:block}
 </style></head><body><main>
@@ -24,13 +25,16 @@ ol{padding-left:20px;margin:8px 0}li{margin:4px 0}
 <p><button id="run" type="button">Run all checks</button>
 <button id="copy" type="button" disabled>Copy report</button></p>
 
-<h2>URL probes · same origin</h2>
-<p class="sub">Each row is a request this page makes to its own origin, with the status the server actually returned. A browser cannot read another origin's statuses — which is why this file must be deployed beside <code>index.html</code>, not opened from your desktop.</p>
+<h2>URL probes · same origin · BUILD 25-01 contract</h2>
+<p class="sub">Each row is a request this page makes to its own origin and the status the server actually returned. A browser cannot read another origin's statuses — which is why this file must be deployed beside <code>index.html</code>, not opened from your desktop.</p>
 <table><thead><tr><th>Probe</th><th>Path</th><th>Status</th><th>Type</th><th>ms</th><th>Verdict</th></tr></thead><tbody id="pt"><tr><td colspan="6">press Run all checks</td></tr></tbody></table>
 <div id="verdict"></div>
 
 <h2>What Facebook's scraper reads</h2>
 <div class="box" id="og">not run</div>
+
+<h2>Store handshake</h2>
+<div class="box" id="store">not run</div>
 
 <h2>Cloudflare settings · these cause the 404 no file can fix</h2>
 <div class="box">Dashboard → your <code>pages.dev</code> project (confirm the project name really is <code>break-even-console</code>; a wrong subdomain returns a Cloudflare 404, not yours).
@@ -40,6 +44,7 @@ ol{padding-left:20px;margin:8px 0}li{margin:4px 0}
 <li>SSL/TLS → Edge Certificates → <b>Always Use HTTPS ON</b> — this is what turns Facebook's <code>http://</code> guess into a clean 301.</li>
 <li>Rules → Page/Redirect Rules: nothing may redirect <code>*.pages.dev/*</code> to another host. A stray rule is the usual source of a redirect loop.</li>
 <li>Deployments: latest is <b>Success</b> and is <b>Production</b>, not a Preview (previews live on another subdomain).</li>
+<li>Settings → Functions: KV binding <code>GTE_DATA</code> and secret <code>ADMIN_TOKEN</code> exist; redeploy after adding either.</li>
 </ol></div>
 
 <h2>Facebook side · these cache the 404</h2>
@@ -57,111 +62,142 @@ ol{padding-left:20px;margin:8px 0}li{margin:4px 0}
 <script>
 (function(){
 "use strict";
-var MARKER = "Intelligence Console";   // substring of the shell's <title>
-var R = null;
-document.getElementById("origin").textContent =
-  "origin under test: " + location.origin + (location.protocol === "file:" ? "  ·  WRONG — deploy this file, do not open it from disk" : "");
-document.getElementById("post").textContent = location.origin.replace(/\/$/,"") + "/";
+var MARK="Intelligence Console",EXPECT_BUILD="25-01",R=null;
+function $(s){return document.querySelector(s);}
+function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c];});}
+function rand(){return Math.random().toString(36).slice(2,9);}
+$("#origin").textContent="origin under test: "+location.origin+(location.protocol==="file:"?"  ·  WRONG — deploy this file beside index.html, do not open it from disk":"");
+$("#post").textContent=location.origin.replace(/\/$/,"")+"/";
 
-function rand(){ return Math.random().toString(36).slice(2,9); }
-var probes = [
-  { l:"Site root", p:"/", exp:[200], html:true, mark:true },
-  { l:"/index.html (redirect rule)", p:"/index.html", manual:true, exp:[301,308,200] },
-  { l:"/index (redirect rule)", p:"/index", manual:true, exp:[301,308,200] },
-  { l:"/home (redirect rule)", p:"/home", manual:true, exp:[301,308,200] },
-  { l:"This doctor", p:"/check.html", exp:[200] },
-  { l:"Unknown path, no extension — what Facebook mangles to", p:"/zz-"+rand(), exp:[200], html:true, mark:true },
-  { l:"Unknown file WITH extension — must stay 404", p:"/zz-"+rand()+".csv", exp:[404] },
-  { l:"Store API — must not answer HTML", p:"/api/data", exp:[200,401,403,404,500], noHtml:true },
-  { l:"Samples dir, absent file — self-test honesty", p:"/samples/__probe__"+rand()+".csv", exp:[404] }
+var probes=[
+ {l:"Site root",p:"/",exp:[200],html:true,mark:true},
+ {l:"/index.html (redirect rule)",p:"/index.html",manual:true,exp:[301,308,200]},
+ {l:"/index (redirect rule)",p:"/index",manual:true,exp:[301,308,200]},
+ {l:"/home (redirect rule)",p:"/home",manual:true,exp:[301,308,200]},
+ {l:"This doctor",p:"/check.html",exp:[200],html:true},
+ {l:"Unknown path, no extension — what scrapers mangle to",p:"/zz-"+rand(),exp:[200],html:true,mark:true},
+ {l:"Unknown file WITH extension — must stay 404",p:"/zz-"+rand()+".csv",exp:[404],noHtml:true},
+ {l:"Store API — must answer JSON, never HTML",p:"/api/data",exp:[200,401,403,404,500,503],json:true},
+ {l:"Samples dir, absent file — self-test honesty",p:"/samples/__probe__"+rand()+".csv",exp:[404],noHtml:true}
 ];
 
-async function one(p){
-  var t0 = performance.now(), out = { p:p, ms:0, status:0, type:"", mark:null, final:"", err:null, follow:null };
-  try{
-    var r = await fetch(p.p, { cache:"no-store", redirect: p.manual ? "manual" : "follow" });
-    out.status = r.status; out.type = (r.headers.get("content-type")||"").split(";")[0].trim(); out.final = r.url;
-    if (p.manual && (r.status === 301 || r.status === 308)){
-      var f = await fetch(r.headers.get("location") || p.p, { cache:"no-store", redirect:"follow" });
-      out.follow = f.status;
+function one(p){
+  var t0=performance.now(),out={p:p,ms:0,status:0,type:"",mark:null,follow:null,jsonOk:false,payload:null,err:null,body:null};
+  return fetch(p.p,{cache:"no-store",redirect:p.manual?"manual":"follow"}).then(function(r){
+    out.status=r.status;out.type=(r.headers.get("content-type")||"").split(";")[0].trim();
+    if(p.manual&&(r.status===301||r.status===308)){
+      return fetch(r.headers.get("location")||p.p,{cache:"no-store",redirect:"follow"}).then(function(f){out.follow=f.status;return f.text();});
     }
-    if (p.html || p.mark){
-      var t = await r.clone().text();
-      out.mark = t.indexOf(MARKER) > -1;
-      if (p.p === "/") out.body = t;
-    }
-  }catch(e){ out.err = String(e && e.message || e); }
-  out.ms = Math.round(performance.now() - t0);
-  return out;
+    return r.text();
+  }).then(function(t){
+    if(p.html||p.mark)out.body=t,out.mark=t.indexOf(MARK)>-1;
+    if(p.json){try{out.payload=JSON.parse(t);out.jsonOk=true;}catch(e){out.jsonOk=/json/.test(out.type);}}
+  }).catch(function(e){out.err=String(e&&e.message||e);})
+  .then(function(){out.ms=Math.round(performance.now()-t0);return out;});
 }
 function ok(o){
-  if (o.err) return false;
-  if (o.exp.indexOf(o.status) === -1){
-    if (o.manual && o.follow !== null && o.exp.indexOf(o.follow) > -1) return true;
+  if(o.err)return false;
+  if(o.exp.indexOf(o.status)===-1){
+    if(o.manual&&o.follow!==null&&o.exp.indexOf(o.follow)>-1)return true;
     return false;
   }
-  if (o.p.mark && o.mark !== true) return false;
-  if (o.p.noHtml && /text\/html/.test(o.type)) return false;
+  if(o.p.mark&&o.mark!==true)return false;
+  if(o.p.noHtml&&/text\/html/.test(o.type))return false;
+  if(o.p.json&&!o.jsonOk)return false;
   return true;
 }
 function row(o){
-  var good = ok(o);
-  return "<tr><td>"+o.p.l+"</td><td class='n'>"+o.p.p+"</td><td class='n'>"+(o.err?"—":o.status+(o.follow!==null?" → "+o.follow:""))+
-    "</td><td class='n'>"+(o.type||"—")+"</td><td class='n'>"+o.ms+"</td><td class='"+(good?"pass":"fail")+"'>"+
-    (o.err ? "NETWORK: "+o.err : good ? "as expected" : "unexpected"+(o.p.mark && o.mark===false?" (body is not the console shell)":"")+(o.p.noHtml && /text\/html/.test(o.type)?" (shell swallowed the API)":""))+"</td></tr>";
-}
-
-async function run(){
-  var btn = document.getElementById("run"); btn.disabled = true; btn.textContent = "Running…";
-  var outs = []; for (var i=0;i<probes.length;i++) outs.push(await one(probes[i]));
-  R = { at:new Date().toISOString(), origin:location.origin, probes:outs.map(function(o){
-      return { path:o.p.p, label:o.p.l, status:o.status, follow:o.follow, type:o.type, ms:o.ms, shell:o.mark, err:o.err, pass:ok(o) }; }) };
-  document.getElementById("pt").innerHTML = outs.map(row).join("");
-  og(outs); verdict(outs);
-  document.getElementById("copy").disabled = false;
-  btn.disabled = false; btn.textContent = "Run all checks";
+  var good=ok(o),why="";
+  if(o.err)why="NETWORK: "+o.err;
+  else if(!good){
+    why="unexpected";
+    if(o.p.mark&&o.mark===false)why+=" (body is not the 25-01 shell)";
+    if(o.p.noHtml&&/text\/html/.test(o.type))why+=" (shell swallowed a missing file)";
+    if(o.p.json&&!o.jsonOk)why+=" (store did not answer JSON — functions/api/data.js missing?)";
+  }else why="as expected";
+  return "<tr><td>"+esc(o.p.l)+"</td><td class='n'>"+esc(o.p.p)+"</td><td class='n'>"+
+    (o.err?"—":o.status+(o.follow!==null?" → "+o.follow:""))+"</td><td class='n'>"+(o.type||"—")+
+    "</td><td class='n'>"+o.ms+"</td><td class='"+(good?"pass":"fail")+"'>"+esc(why)+"</td></tr>";
 }
 function og(outs){
-  var root = null; outs.forEach(function(o){ if (o.p.p === "/" && o.body) root = o.body; });
-  var el = document.getElementById("og");
-  if (!root){ el.className = "box bad"; el.textContent = "could not read the shell — see the root probe above."; return; }
-  var d = new DOMParser().parseFromString(root, "text/html");
-  var g = function(n){ return d.querySelector("meta[property='"+n+"']"); };
-  var t = d.title || "(no <title>)", can = d.querySelector("link[rel='canonical']");
-  var lines = ["<b>&lt;title&gt;:</b> "+t];
-  ["og:title","og:url","og:type","og:description","og:image"].forEach(function(k){
-    var m = g(k); lines.push("<b>"+k+":</b> "+(m ? m.getAttribute("content") : "<span class='warn'>missing</span>"));
-  });
-  lines.push("<b>rel=canonical:</b> "+(can ? can.getAttribute("href") : "none"));
-  var ogu = g("og:url"), bad = (ogu && ogu.getAttribute("content") && ogu.getAttribute("content").replace(/\/$/,"") !== location.origin.replace(/\/$/,""));
-  el.className = "box" + (bad ? " bad" : "");
-  el.innerHTML = lines.join("<br>") + (bad ? "<br><span class='fail'>og:url points off-origin — Facebook will canonicalise away from this page.</span>" : "");
-  R.og = { title:t, canonical: can ? can.getAttribute("href") : null,
-    ogUrl: ogu ? ogu.getAttribute("content") : null };
+  var root=null;outs.forEach(function(o){if(o.p.p==="/"&&o.body)root=o.body;});
+  var el=$("#og");
+  if(!root){el.className="box bad";el.textContent="could not read the shell — see the root probe above.";return;}
+  var d=new DOMParser().parseFromString(root,"text/html");
+  var g=function(n){var m=d.querySelector("meta[property='"+n+"']");return m?m.getAttribute("content"):null;};
+  var t=d.title||"(no <title>)",can=d.querySelector("link[rel='canonical']");
+  var have=["og:title","og:url","og:type","og:description","og:image"].map(function(k){return [k,g(k)];});
+  var missing=have.filter(function(x){return !x[1];});
+  var lines=["<b>&lt;title&gt;:</b> "+esc(t)];
+  have.forEach(function(x){lines.push("<b>"+x[0]+":</b> "+(x[1]?esc(x[1]):"<span class='warn'>missing</span>"));});
+  lines.push("<b>rel=canonical:</b> "+(can?esc(can.getAttribute("href")):"none"));
+  var ogu=g("og:url"),off=ogu&&ogu.replace(/\/$/,"")!==location.origin.replace(/\/$/,"");
+  var html=lines.join("<br>");
+  if(missing.length){
+    html+="<br><br><b>Paste these four lines inside <code>&lt;head&gt;</code> of index.html, then redeploy and run again:</b>"+
+    "<pre>&lt;meta property=\"og:type\" content=\"website\"&gt;\n"+
+    "&lt;meta property=\"og:title\" content=\"GTE · Intelligence Console\"&gt;\n"+
+    "&lt;meta property=\"og:url\" content=\""+esc(location.origin.replace(/\/$/,"")+"/")+"\"&gt;\n"+
+    "&lt;meta property=\"og:description\" content=\"One upload feeds every page: break-even, unit economics and customer behaviour, computed in your browser.\"&gt;</pre>"+
+    "The console itself needs no other change; the doctor reads them straight from the served shell.";
+  }
+  el.className="box"+(off?" bad":missing.length?"":" good");
+  el.innerHTML=html+(off?"<br><span class='fail'>og:url points off-origin — Facebook will canonicalise away from this page.</span>":"");
+  R.og={title:t,canonical:can?can.getAttribute("href"):null,ogUrl:ogu,missing:missing.map(function(m){return m[0];})};
+}
+function store(outs){
+  var el=$("#store"),api=null;outs.forEach(function(o){if(o.p.p==="/api/data")api=o;});
+  if(!api||api.err){el.className="box bad";el.textContent="store probe failed: "+(api&&api.err||"no response");return;}
+  var d=api.payload&&api.payload.data,lines=[];
+  lines.push("HTTP "+api.status+" · "+(api.jsonOk?"valid JSON":"NOT JSON"));
+  if(!api.jsonOk){el.className="box bad";el.innerHTML=lines.join("<br>")+"<br><b>functions/api/data.js is not deployed</b> — the catch-all must hand /api/* to it via context.next().";return;}
+  if(api.status===503)lines.push("<span class='warn'>KV binding GTE_DATA or secret ADMIN_TOKEN missing.</span>");
+  if(api.status===401)lines.push("<span class='warn'>A token was required and refused (expected for an unauthenticated probe).</span>");
+  if(d){
+    lines.push("Published build: <b>"+esc(d.build||"unknown")+"</b> at "+esc(d.at||"?"));
+    if(d.build&&d.build!==EXPECT_BUILD)lines.push("<span class='warn'>Stale publish: this deployment serves "+EXPECT_BUILD+" but the store holds "+esc(d.build)+". Open the console, sign in, press Save &amp; Publish.</span>");
+    else lines.push("<span class='pass'>Store and shell agree on the build.</span>");
+    var st=d.state||{};
+    lines.push("Stored state: "+(st.rows?st.rows.length:0)+" trading days · "+((st.extra&&st.extra.insights)?st.extra.insights.length:0)+" window products");
+  }else lines.push("Nothing published yet — the store is reachable and empty, which is correct for a fresh deploy.");
+  el.className="box good";el.innerHTML=lines.join("<br>");
+  R.store={status:api.status,json:api.jsonOk,build:d?d.build:null};
 }
 function verdict(outs){
-  var el = document.getElementById("verdict"), v = [], bad = false;
-  function get(pred){ for (var i=0;i<outs.length;i++) if (pred(outs[i].p)) return outs[i]; return null; }
-  var root = get(function(p){ return p.p === "/"; });
-  var noext = get(function(p){ return p.l.indexOf("Unknown path, no extension") === 0; });
-  var withext = get(function(p){ return p.l.indexOf("Unknown file WITH extension") === 0; });
-  var api = get(function(p){ return p.p === "/api/data"; });
-  var red = get(function(p){ return p.p === "/index.html"; });
-  if (!root || root.err || root.status !== 200){ bad = true; v.push("<span class='fail'>The shell itself does not answer.</span> Confirm the deployment is Production and Success before anything else."); }
-  if (noext && !noext.err && noext.status !== 200){ bad = true; v.push("<span class='fail'>Unknown extension-less paths do not return the shell.</span> The catch-all is not active: the file must be <code>functions/[[path]].js</code> — saved as <code>data.js</code> it only ever answers <code>/data</code>. Redeploy after renaming."); }
-  if (withext && !withext.err && withext.status !== 404){ bad = true; v.push("<span class='fail'>Missing files are masked by the shell (status "+withext.status+").</span> That is the old catch-all; replace <code>functions/[[path]].js</code> with the extension-aware version, or the console's self-test and every real 404 are blind."); }
-  if (api && !api.err && /text\/html/.test(api.type)){ bad = true; v.push("<span class='fail'>/api/data answered HTML.</span> The store Function is missing or the catch-all is not calling <code>context.next()</code> for <code>/api/*</code>."); }
-  if (red && !red.err && [301,308,200].indexOf(red.status) === -1){ bad = true; v.push("<span class='warn'>/index.html did not redirect or resolve ("+red.status+").</span> Check <code>_redirects</code> is deployed."); }
-  if (!bad) v.push("<span class='pass'>The origin is clean.</span> If Facebook still shows 404/301, that is <b>its own cache or a dashboard setting</b>: turn Bot Fight Mode and Browser Integrity Check off, set Security Level to Essentially Off, then Scrape Again in the Sharing Debugger until it reads 200, and delete/recreate the post.");
-  el.innerHTML = "<div class='box "+(bad?"bad":"good")+"'><b>Verdict:</b><br>"+v.join("<br>")+"</div>";
-  R.verdict = v.join(" ");
+  var el=$("#verdict"),v=[],bad=false;
+  function get(f){for(var i=0;i<outs.length;i++)if(f(outs[i].p))return outs[i];return null;}
+  var root=get(function(p){return p.p==="/";});
+  var noext=get(function(p){return p.l.indexOf("Unknown path, no extension")===0;});
+  var withext=get(function(p){return p.l.indexOf("Unknown file WITH extension")===0;});
+  var api=get(function(p){return p.p==="/api/data";});
+  var red=get(function(p){return p.p==="/index.html";});
+  var samp=get(function(p){return p.l.indexOf("Samples dir")===0;});
+  if(!root||root.err||root.status!==200||root.mark!==true){bad=true;v.push("<span class='fail'>The 25-01 shell does not answer at /.</span> Confirm the deployment is Production and Success, and that index.html is the BUILD 25-01 file.");}
+  if(noext&&!noext.err&&noext.status!==200){bad=true;v.push("<span class='fail'>Unknown extension-less paths do not return the shell ("+noext.status+").</span> The catch-all is not active: the file must be <code>functions/[[path]].js</code> — saved under any other name it answers only that name.");}
+  if(withext&&!withext.err&&withext.status!==404){bad=true;v.push("<span class='fail'>Missing files are masked by the shell (status "+withext.status+").</span> Replace <code>functions/[[path]].js</code> with the extension-aware version, or the console's own probes and exports go blind.");}
+  if(samp&&samp.status!==404){bad=true;v.push("<span class='warn'>/samples/*.csv did not 404.</span> Same cause as above.");}
+  if(api&&!api.err&&!api.jsonOk){bad=true;v.push("<span class='fail'>/api/data answered "+(api.type||"non-JSON")+".</span> <code>functions/api/data.js</code> is missing, or the catch-all is not calling <code>context.next()</code> for /api/*.");}
+  if(red&&!red.err&&[301,308,200].indexOf(red.status)===-1){bad=true;v.push("<span class='warn'>/index.html did not redirect or resolve ("+red.status+").</span> Check <code>_redirects</code> is deployed at the repo root.");}
+  if(!bad)v.push("<span class='pass'>The origin is clean for BUILD 25-01.</span> If Facebook still shows 404/301, that is <b>its own cache or a dashboard setting</b>: turn Bot Fight Mode and Browser Integrity Check off, set Security Level to Essentially Off, then Scrape Again in the Sharing Debugger until it reads 200, and delete/recreate the post.");
+  el.innerHTML="<div class='box "+(bad?"bad":"good")+"'><b>Verdict:</b><br>"+v.join("<br>")+"</div>";
+  R.verdict=v.join(" ");
 }
-document.getElementById("run").addEventListener("click", run);
-document.getElementById("copy").addEventListener("click", function(){
-  var t = JSON.stringify(R, null, 1);
-  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t);
-  else { var ta = document.createElement("textarea"); ta.value = t; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove(); }
-  this.textContent = "Copied";
+function run(){
+  var btn=$("#run");btn.disabled=true;btn.textContent="Running…";
+  Promise.all(probes.map(one)).then(function(outs){
+    R={at:new Date().toISOString(),origin:location.origin,expectBuild:EXPECT_BUILD,
+      probes:outs.map(function(o){return {path:o.p.p,label:o.p.l,status:o.status,follow:o.follow,type:o.type,ms:o.ms,shell:o.mark,pass:ok(o)};})};
+    $("#pt").innerHTML=outs.map(row).join("");
+    og(outs);store(outs);verdict(outs);
+    $("#copy").disabled=false;btn.disabled=false;btn.textContent="Run all checks";
+  });
+}
+$("#run").addEventListener("click",run);
+$("#copy").addEventListener("click",function(){
+  var t=JSON.stringify(R,null,1);
+  if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(t);
+  else{var ta=document.createElement("textarea");ta.value=t;document.body.appendChild(ta);ta.select();document.execCommand("copy");ta.remove();}
+  this.textContent="Copied";
 });
 })();
 </script>
