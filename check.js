@@ -54,4 +54,60 @@ function checkHtml(file) {
   let d;
   while ((d = dre.exec(src))) {
     if (!/^(DEF|S|POS|PI|MET|BR|BUILD|KEY|PK|PAGES|BIZ|DET|WIN|FB)$/.test(d[1])) continue;
-    (seen[d[1]] = seen[d[1]] ||
+    (seen[d[1]] = seen[d[1]] || []).push(src.slice(0, d.index).split("\n").length);
+  }
+  Object.keys(seen).forEach(k => {
+    if (seen[k].length > 1) fail(file + "  var " + k + " declared twice at lines " + seen[k].join(", ") + " — a part was pasted twice");
+  });
+}
+function checkJs(file) {
+  const src = fs.readFileSync(file, "utf8");
+  if (compile(src, file, 1, "__js__")) ok(file + "  (" + src.split("\n").length + " lines)");
+  const base = path.basename(file);
+  if (file.replace(/\\/g, "/").indexOf("functions/") === 0) {
+    if (!/export\s+async\s+function\s+onRequest/.test(src) && !/export\s+async\s+function\s+onRequest(Get|Put|Delete)/.test(src))
+      fail(file + "  exports no onRequest handler — Pages will never run it");
+    if (base === "[[path]].js" && src.indexOf("context.next()") < 0)
+      fail(file + "  never calls context.next() — /api/* will be swallowed by the shell");
+  }
+}
+function checkRedirects(file) {
+  fs.readFileSync(file, "utf8").split(/\r?\n/).forEach((l, i) => {
+    const t = l.trim(); if (!t || t[0] === "#") return;
+    const f = t.split(/\s+/);
+    if (f.length < 2 || f.length > 3 || f[0][0] !== "/") return fail(file + ":" + (i + 1) + "  bad redirect line: " + t);
+    if (f.length === 3 && !/^(200|30[1278]|40[345])$/.test(f[2])) return fail(file + ":" + (i + 1) + "  bad status: " + f[2]);
+    if (f[0].replace(/\/$/, "") === f[1].replace(/\/$/, "")) return fail(file + ":" + (i + 1) + "  redirects to itself — loop: " + t);
+  });
+  ok(file);
+}
+function checkHeaders(file) {
+  let inBlock = false;
+  fs.readFileSync(file, "utf8").split(/\r?\n/).forEach((l, i) => {
+    if (!l.trim()) return;
+    if (/^\/\S*$/.test(l.trim())) { inBlock = true; return; }
+    if (/^\s*[A-Za-z][A-Za-z0-9-]*\s*:/.test(l)) {
+      if (!inBlock) fail(file + ":" + (i + 1) + "  header before any path block");
+      return;
+    }
+    fail(file + ":" + (i + 1) + "  unparseable line: " + l.trim());
+  });
+  ok(file);
+}
+
+targets.forEach(t => {
+  const f = path.normalize(t);
+  if (!fs.existsSync(f)) { note("missing (skipped): " + f); return; }
+  const base = path.basename(f).toLowerCase();
+  if (base.endsWith(".html")) checkHtml(f);
+  else if (base.endsWith(".js")) checkJs(f);
+  else if (base === "_redirects") checkRedirects(f);
+  else if (base === "_headers") checkHeaders(f);
+  else note("unsupported type, skipped: " + f);
+});
+
+if (fs.existsSync("functions") && !fs.existsSync(path.join("functions", "[[path]].js")))
+  fail("functions/[[path]].js is absent — the file NAME is the route; any other name leaves unknown URLs 404ing");
+if (servedBuild) console.log("\nServed build: " + servedBuild + "  (check.html reads this from the shell, nothing is hardcoded)");
+console.log(failures ? "\n" + failures + " problem(s) — fix before deploying." : "\nAll checks passed. Safe to deploy.");
+process.exit(failures ? 1 : 0);
