@@ -14,7 +14,7 @@ code{font:11.5px var(--mo);background:#3d3d3d;padding:1px 6px;border-radius:4px;
 #crash{display:none;position:sticky;top:0;z-index:999;background:#3a1212;color:#ffb3bd;padding:10px 16px;font:11.5px/1.6 var(--mo);white-space:pre-wrap}
 #bg{position:fixed;left:0;right:0;top:var(--stick);bottom:0;z-index:0;overflow:hidden}#bg .art{position:absolute;inset:0}#bg svg{width:100%;height:100%;display:block}
 #bg .pad{position:absolute;inset:clamp(14px,3vw,54px);border-radius:20px;overflow:hidden;border:1px solid #ffffff12;box-shadow:0 30px 90px #0000008c}
-#bg .sc{position:absolute;inset:0;background:linear-gradient(180deg,#2626269e,#262626db 55%,#262626f2)}
+#bg .sc{position:absolute;inset:0;background:linear-gradient(180deg,#26262659,#2626268c 55%,#262626cc)}
 #chrome{position:sticky;top:0;z-index:220;background:#1e1e1e;border-bottom:1px solid var(--ln);box-shadow:0 10px 26px #0006}
 .bar1{display:flex;align-items:center;gap:9px;height:54px;padding:0 clamp(10px,1.6vw,22px)}
 .pub{flex:none;line-height:1.15;font:9px var(--mo);letter-spacing:.1em;text-transform:uppercase;color:var(--i4)}.pub b{display:block;color:var(--i2);font-weight:600;text-transform:none;font-size:10.5px}
@@ -361,7 +361,10 @@ if(lean.state.bg)Object.keys(lean.state.bg).forEach(function(b){lean.state.bg[b]
 if(lean.state.boxes)Object.keys(lean.state.boxes).forEach(function(b){(lean.state.boxes[b]||[]).forEach(function(x){x.img=null})})}
 var s2=JSON.stringify(lean);localStorage.setItem(k,s2);return {ok:true,lean:true,bytes:s2.length}}catch(e2){}
 return {ok:false,bytes:s.length}}
-function pubSave(){if(!PUB){try{localStorage.removeItem(PK)}catch(e){}return {ok:true}}return lsWrite(PK,PUB)}
+function pubSave(){if(!PUB){try{localStorage.removeItem(PK)}catch(e){}return {ok:true}}
+var w=lsWrite(PK,PUB);
+try{var back=localStorage.getItem(PK);w.ok=!!back&&JSON.parse(back).at===PUB.at}catch(e){w.ok=false}
+return w}
 function guardLock(){if(LOCKED){toast("Public view is read-only. Switch to Owner view to edit.",5200);return true}return false}
 function applyLock(){if(!LOCKED)return;
 $$("#main input,#main textarea,#main select").forEach(function(i){i.disabled=true;i.readOnly=true});
@@ -390,7 +393,19 @@ function hydrate(st){S=JSON.parse(JSON.stringify(st));shape(S);
 S.rows=(st.rows||[]).map(nrow).filter(function(r){return r.d});
 if(!S.extra.insights.length&&Array.isArray(st.insights))S.extra.insights=st.insights;
 if(st.targets)S.targets=st.targets;if(st.hidden)S.hidden=st.hidden;rebuild()}
+var VK="gte:view37";
+function setView(v){try{localStorage.setItem(VK,v)}catch(e){}}
+function getView(){try{return localStorage.getItem(VK)||""}catch(e){return ""}}
 function enterPub(){if(!PUB){toast("Nothing published yet. Press SAVE & PUBLISH first.",6000);return}
+if(!LOCKED)DRAFT=JSON.stringify(pack());
+hydrate(PUB.state);LOCKED=true;setView("public");
+S.page="business";S.biz="fba";rebuild();renderChrome();renderMain();window.scrollTo(0,0);
+toast("Public view: "+S.rows.length+" trading days, "+cbModel().INS.length+" products. Read-only.",6500)}
+function exitPub(q){if(DRAFT){try{hydrate(JSON.parse(DRAFT))}catch(e){}DRAFT=null}
+else{var d=null;try{var r=localStorage.getItem(KEY);if(r)d=JSON.parse(r)}catch(e){}
+if(d)hydrate(d);else{S.extra.insights=seedWin();loadTrade(seedTrade(),"Sample data (generated)",true)}}
+LOCKED=false;setView("owner");rebuild();
+if(!q){renderChrome();renderMain();window.scrollTo(0,0);toast("Owner draft: every field editable.")}}
 if(!LOCKED)DRAFT=JSON.stringify(pack());
 hydrate(PUB.state);LOCKED=true;renderChrome();renderMain();window.scrollTo(0,0);
 toast("Public view: "+S.rows.length+" trading days, "+cbModel().INS.length+" window products. Read-only.",6500)}
@@ -402,6 +417,24 @@ var bk=JSON.stringify(pack());hydrate(d);if(d.ingest)S.ingest=d.ingest;if(d.src)
 PUB=r.data;pubSave();renderChrome();renderMain();toast("Live state loaded: "+S.rows.length+" trading days",7000,{label:"Undo",fn:function(){hydrate(JSON.parse(bk));renderChrome();renderMain()}})})}
 /* publish always writes a local public snapshot; the remote store is an optional extra */
 function pubModal(){if(guardLock())return;
+var pl={build:BUILD,at:new Date().toISOString(),state:pack()},by=JSON.stringify(pl).length,m=cbModel();
+modal("Save & publish",function(bd){
+add(bd,E("div","call ok","<b>This writes the public snapshot now.</b> Both tables travel with it and the public copy opens on Amazon-FBA, read-only. Your draft is untouched."));
+tbl(bd,["Going live","Value"],[["Trading days",S.rows.length],["Window products",m.INS.length],["Counted orders",m.orders==null?DS:fmt(m.orders,"int")],["Ordered sales",m.sales==null?DS:fmt(m.sales,"money")],["Projects",S.projects.length],["Payload",byt(by)]],null,"mini");
+if(!S.rows.length&&!m.INS.length)add(bd,E("div","call warn","<b>Both tables are still the generated sample.</b> Load your exports first if you meant to publish real figures."));
+var st=E("div");add(bd,st);
+add(st,E("div","call info","<b>This browser:</b> always written and read back. <b>Other devices:</b> "+(own()&&netOK()?"the remote store is updated with your token.":"needs the remote store — add the token in the menu, or deploy functions/api/data.js. Without it, only this browser sees the snapshot.")));
+if(own()&&netOK()){add(st,T("div","lbl","Checking the remote store..."));
+probe().then(function(r){bd._r=!!(r&&r.ok);var l=st.lastChild;if(l&&l.className==="lbl")st.removeChild(l);
+add(st,E("div","call "+(bd._r?"ok":"warn"),bd._r?"<b>Remote store reachable.</b> Visitors on any device will load this.":"<b>Remote store unavailable.</b> "+esc((r&&r.error)||"")+" Publishing stays local to this browser."))})}
+},false,function(ft,close,bd){
+add(ft,B("Cancel","",close));var go=B("Publish now","primary");
+go.onclick=function(){go.disabled=true;go.textContent="Publishing...";
+function done(remote){PUB=pl;var w=pubSave();S.dirty=false;save();close();renderChrome();renderMain();
+if(!w.ok){toast("Storage refused "+byt(by)+". Remove a project file or picture, then publish again.",9000);return}
+toast("Published "+S.rows.length+" days, "+m.INS.length+" products"+(w.lean?" (lean: pictures dropped)":"")+". "+remote,9000,{label:"See what visitors see",fn:enterPub})}
+if(own()&&netOK()&&bd._r)push(pl).then(function(r){done(r&&r.ok?"Live on every device.":"Remote refused: "+((r&&r.error)||"unknown")+". This browser only.")});
+else done("This browser only.")};add(ft,go)})}
 var pl={build:BUILD,at:new Date().toISOString(),state:pack()},by=JSON.stringify(pl).length,m=cbModel();
 modal("Save & publish",function(bd){
 add(bd,E("div","call ok","<b>This writes the public snapshot now.</b> Both uploaded tables travel with it, and the public copy is read-only. Your draft is kept untouched."));
@@ -467,6 +500,11 @@ var c=derive({sales:f.sales,units:f.units,clicks:f.clicks,impr:f.impr,ads:f.ads,
 return scoreRow({d:d,wk:r.wk,mo:r.mo,f:f,c:c,buy:buy,fileScore:f.score})}
 function pack(){var o={};Object.keys(DEF).forEach(function(k){o[k]=S[k]});
 o.targets=S.targets;o.hidden=S.hidden;
+o.page="business";o.biz="fba";o.det="info";o.cbTab="overview";
+o.rows=S.rows.map(function(r){var f={};POS.forEach(function(k){var v=r.f?r.f[k]:null;if(v!=null&&isFinite(v))f[k]=rnd(v)});
+return {d:iso(r.d),wk:r.wk,mo:r.mo,buy:rnd(r.buy),f:f}});
+o.src=S.src;o.demo=S.demo;o.ingest=S.ingest;return o}
+o.targets=S.targets;o.hidden=S.hidden;
 o.rows=S.rows.map(function(r){var f={};POS.forEach(function(k){var v=r.f?r.f[k]:null;if(v!=null&&isFinite(v))f[k]=rnd(v)});
 return {d:iso(r.d),wk:r.wk,mo:r.mo,buy:rnd(r.buy),f:f}});
 o.src=S.src;o.demo=S.demo;o.ingest=S.ingest;return o}
@@ -491,7 +529,9 @@ for(var r=0;r<26;r++)s+='<rect x="'+(60+r*58)+'" y="660" width="26" height="'+(6
 return s+'</g><rect y="640" width="1600" height="4" fill="#22c3d6" opacity=".35"/></svg>'}
 function scSolid(){return '<svg viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice"><rect width="1600" height="900" fill="#262626"/></svg>'}
 function bgKey(){return S.page==="business"?(S.biz==="behaviour"?"behaviour":"solid"):S.page==="details"?"details":(S.page==="financials"||S.page==="projects")?"solid":"welcome"}
-function applyBg(){var h=$("#bgArt"),k=bgKey();clr(h);var cu=S.bg[S.page]||null;
+function applyBg(){var h=$("#bgArt");clr(h);var cu=S.bg[S.page]||null;
+if(cu){var i=E("img");i.src=cu;i.alt="";i.style.cssText="position:absolute;inset:0;width:100%;height:100%;object-fit:cover";add(h,i);return}
+var p=E("div","pad");p.innerHTML=scSky();add(h,p)}
 if(cu){var i=E("img");i.src=cu;i.alt="";i.style.cssText="position:absolute;inset:0;width:100%;height:100%;object-fit:cover";add(h,i);return}
 if(k==="behaviour"){var p=E("div","pad");p.innerHTML=scSky();add(h,p)}else if(k==="welcome"||k==="details"){var q=E("div","pad");q.innerHTML=scSky();q.style.opacity=".5";add(h,q)}else h.innerHTML=scSolid()}
 function isWk(v){return /^[0-9]{1,2}\/[0-9]{2,4}$/.test(String(v==null?"":v).trim())}
@@ -1663,19 +1703,29 @@ addEventListener("resize",function(){syncStick();clearTimeout(rT);rT=setTimeout(
 if(S.page==="business"&&(S.biz==="fba"||S.biz==="investor"||S.biz==="economics"))renderMain()},220)});
 addEventListener("orientationchange",function(){setTimeout(syncStick,220)});
 if(window.ResizeObserver){try{new ResizeObserver(syncStick).observe($("#chrome"))}catch(e){}}
-try{
-if(!(S.extra.insights||[]).length)S.extra.insights=seedWin();
-if(!S.rows.length)loadTrade(seedTrade(),"Sample data (generated)",true);else rebuild();
-verify();renderChrome();renderMain();
+function sampleBoot(){if(!(S.extra.insights||[]).length)S.extra.insights=seedWin();
+if(!S.rows.length)loadTrade(seedTrade(),"Sample data (generated)",true);else rebuild()}
+function draftBoot(){var d=null;try{var r=localStorage.getItem(KEY);if(r)d=JSON.parse(r)}catch(e){}
+if(d&&(d.rows||d.extra)){hydrate(d);return true}return false}
+function finishBoot(){verify();renderChrome();renderMain();
 var mm=cbModel();
-window.__selftest={build:BUILD,view:LOCKED?"public":"owner",remoteToken:own(),rows:S.rows.length,buckets:S.buckets.length,
-verify:(S.verify?S.verify.pass+"/"+S.verify.total:"none"),windowProducts:mm.INS.length,orders:mm.orders,units:mm.units,
-sales:mm.sales,rate:mm.rate,projects:S.projects.length,published:!!PUB,pubRows:PUB&&PUB.state&&PUB.state.rows?PUB.state.rows.length:0,pubProducts:PUB&&PUB.state&&PUB.state.extra?PUB.state.extra.insights.length:0,labels:S.fba.labels+" horizontal",featuredOffer:"retired"};
-if(/[?&]selftest=1(?:&|$)/.test(location.search)){var pre=E("pre");pre.id="selftest";
-pre.style.cssText="position:relative;z-index:5;white-space:pre-wrap;font:11px/1.5 var(--mo);padding:14px;margin:0;background:#1b1b1b;color:#c2c2bc;border-top:1px solid #ffffff1f";
-pre.textContent=JSON.stringify(window.__selftest,null,1);document.body.appendChild(pre)}
-}catch(e){window.__crash(String(e&&e.message||e))}
-})();
-</script>
-</body>
-</html>
+window.__selftest={build:BUILD,view:LOCKED?"public":"owner",remoteToken:own(),rows:S.rows.length,
+windowProducts:mm.INS.length,orders:mm.orders,sales:mm.sales,projects:S.projects.length,
+published:!!PUB,pubAt:PUB?PUB.at:null,pubRows:PUB&&PUB.state&&PUB.state.rows?PUB.state.rows.length:0,
+pubProducts:PUB&&PUB.state&&PUB.state.extra?PUB.state.extra.insights.length:0,
+verify:(S.verify?S.verify.pass+"/"+S.verify.total:"none"),background:"skyline on every page"};
+if(/[?&]selftest=1(?:&|$)/.test(location.search)){var pre=E("pre");
+pre.style.cssText="position:relative;z-index:5;white-space:pre-wrap;font:11px/1.5 var(--mo);padding:14px;margin:0;background:#1b1b1b;color:#c2c2bc";
+pre.textContent=JSON.stringify(window.__selftest,null,1);document.body.appendChild(pre)}}
+(function boot(){
+var forced=(/[?&]view=public(?:&|$)/.test(location.search)?"public":/[?&]view=owner(?:&|$)/.test(location.search)?"owner":"");
+var want=forced||getView()||(own()?"owner":(PUB?"public":"owner"));
+function localPublic(){if(!PUB)return false;hydrate(PUB.state);LOCKED=true;S.page="business";S.biz="fba";rebuild();return true}
+function ownerPath(){LOCKED=false;if(!draftBoot()){if(PUB){hydrate(PUB.state);S.page="business";S.biz="fba";rebuild()}else sampleBoot()}finishBoot()}
+if(want==="owner"&&(own()||!PUB)){ownerPath();return}
+if(want==="public"&&localPublic()){finishBoot();return}
+if(!netOK()){if(!localPublic())ownerPath();else finishBoot();return}
+probe().then(function(r){
+if(r&&r.ok&&r.data&&r.data.state){PUB=r.data;pubSave();hydrate(PUB.state);LOCKED=true;S.page="business";S.biz="fba";rebuild();finishBoot();return}
+if(localPublic()){finishBoot();return}
+ownerPath()}).catch(function(){if(!localPublic())ownerPath();else finishBoot()})})();
